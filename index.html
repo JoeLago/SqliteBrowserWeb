@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQLite Browser</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #22263a;
+      --border: #2e3248;
+      --accent: #6c8ef5;
+      --accent2: #9b6cf5;
+      --text: #e2e8f0;
+      --text-dim: #8892a4;
+      --green: #4ade80;
+      --red: #f87171;
+      --yellow: #fbbf24;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Drop overlay ── */
+    #drop-overlay {
+      position: fixed; inset: 0;
+      background: rgba(10,12,20,0.92);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 1000;
+      transition: opacity 0.2s;
+    }
+    #drop-overlay.hidden { opacity: 0; pointer-events: none; }
+
+    .drop-box {
+      border: 2px dashed var(--accent);
+      border-radius: 16px;
+      padding: 60px 80px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .drop-box.dragover {
+      border-color: var(--accent2);
+      background: rgba(108,142,245,0.08);
+    }
+    .drop-box svg { opacity: 0.7; margin-bottom: 16px; }
+    .drop-box h2 { font-size: 1.4rem; margin-bottom: 8px; }
+    .drop-box p  { color: var(--text-dim); font-size: 0.9rem; }
+    .drop-box label {
+      display: inline-block;
+      margin-top: 20px;
+      padding: 8px 20px;
+      background: var(--accent);
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: opacity 0.2s;
+    }
+    .drop-box label:hover { opacity: 0.85; }
+    #file-input { display: none; }
+
+    /* ── App shell ── */
+    #app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+    header {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    header h1 { font-size: 1rem; font-weight: 600; flex: 1; }
+    header span#db-name { color: var(--accent); font-size: 0.85rem; }
+    #btn-change {
+      font-size: 0.78rem;
+      padding: 5px 12px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text-dim);
+      cursor: pointer;
+      transition: color 0.2s, border-color 0.2s;
+    }
+    #btn-change:hover { color: var(--text); border-color: var(--accent); }
+
+    .main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ── Sidebar ── */
+    aside {
+      width: 220px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .sidebar-header {
+      padding: 10px 14px;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #table-list {
+      list-style: none;
+      overflow-y: auto;
+      flex: 1;
+    }
+    #table-list li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      border-left: 2px solid transparent;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    #table-list li:hover { background: var(--surface2); }
+    #table-list li.active {
+      background: var(--surface2);
+      border-left-color: var(--accent);
+      color: var(--accent);
+    }
+    #table-list li .table-icon { opacity: 0.5; flex-shrink: 0; }
+    #table-list li.active .table-icon { opacity: 1; }
+
+    /* ── Content area ── */
+    .content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Tabs ── */
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .tab {
+      padding: 9px 18px;
+      font-size: 0.83rem;
+      cursor: pointer;
+      color: var(--text-dim);
+      border-bottom: 2px solid transparent;
+      transition: color 0.15s, border-color 0.15s;
+      user-select: none;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+    /* ── Data view ── */
+    #data-view {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .toolbar input {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      padding: 5px 10px;
+      font-size: 0.83rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .toolbar input:focus { border-color: var(--accent); }
+    .toolbar button {
+      padding: 5px 14px;
+      font-size: 0.83rem;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+    .toolbar button:hover { opacity: 0.85; }
+    .toolbar .row-count { font-size: 0.78rem; color: var(--text-dim); white-space: nowrap; }
+
+    .table-wrap {
+      flex: 1;
+      overflow: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+    }
+    thead th {
+      position: sticky; top: 0;
+      background: var(--surface2);
+      text-align: left;
+      padding: 8px 12px;
+      font-weight: 600;
+      color: var(--text-dim);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      user-select: none;
+      cursor: pointer;
+    }
+    thead th:hover { color: var(--text); }
+    thead th.sort-asc::after  { content: " ↑"; color: var(--accent); }
+    thead th.sort-desc::after { content: " ↓"; color: var(--accent); }
+
+    tbody tr { border-bottom: 1px solid var(--border); transition: background 0.1s; }
+    tbody tr:hover { background: var(--surface2); }
+    tbody td {
+      padding: 7px 12px;
+      color: var(--text);
+      max-width: 300px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    td.null-val { color: var(--text-dim); font-style: italic; }
+    td.num-val  { color: #7dd3fc; font-family: monospace; }
+    td.blob-val { color: var(--yellow); font-family: monospace; font-size: 0.75rem; }
+
+    /* ── Pagination ── */
+    .pagination {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .pagination button {
+      padding: 3px 10px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 0.78rem;
+      transition: border-color 0.2s;
+    }
+    .pagination button:hover:not(:disabled) { border-color: var(--accent); }
+    .pagination button:disabled { opacity: 0.35; cursor: default; }
+    .pagination .spacer { flex: 1; }
+
+    /* ── Structure view ── */
+    #struct-view {
+      flex: 1;
+      overflow: auto;
+      padding: 16px;
+      display: none;
+    }
+
+    .col-table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+    .col-table th {
+      text-align: left;
+      padding: 7px 12px;
+      background: var(--surface2);
+      color: var(--text-dim);
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+    }
+    .col-table td { padding: 7px 12px; border-bottom: 1px solid var(--border); }
+    .col-table tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .badge-pk   { background: rgba(108,142,245,0.2); color: var(--accent); }
+    .badge-type { background: rgba(74,222,128,0.15); color: var(--green); font-family: monospace; }
+    .badge-nn   { background: rgba(251,191,36,0.15); color: var(--yellow); }
+
+    .schema-box {
+      margin-top: 20px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .schema-box-header {
+      padding: 8px 14px;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-dim);
+      border-bottom: 1px solid var(--border);
+    }
+    .schema-box pre {
+      padding: 14px;
+      font-size: 0.78rem;
+      color: var(--text-dim);
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    /* ── SQL view ── */
+    #sql-view {
+      display: none;
+      flex-direction: column;
+      flex: 1;
+      overflow: hidden;
+    }
+    .sql-editor-wrap {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #sql-editor {
+      width: 100%;
+      min-height: 100px;
+      max-height: 200px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 10px 14px;
+      font-family: "SF Mono", "Fira Code", monospace;
+      font-size: 0.82rem;
+      resize: vertical;
+      outline: none;
+      line-height: 1.5;
+      transition: border-color 0.2s;
+    }
+    #sql-editor:focus { border-color: var(--accent); }
+    .sql-actions {
+      display: flex; align-items: center; gap: 8px;
+      margin-top: 8px;
+    }
+    #btn-run {
+      padding: 6px 18px;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.83rem;
+      transition: opacity 0.2s;
+    }
+    #btn-run:hover { opacity: 0.85; }
+    .sql-hint { font-size: 0.75rem; color: var(--text-dim); }
+    #sql-error {
+      padding: 8px 14px;
+      color: var(--red);
+      font-size: 0.82rem;
+      background: rgba(248,113,113,0.08);
+      border-bottom: 1px solid var(--border);
+      display: none;
+    }
+    #sql-result { flex: 1; overflow: auto; }
+
+    /* ── Empty / loading states ── */
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      height: 100%; gap: 10px; color: var(--text-dim); font-size: 0.9rem;
+    }
+    .empty-state svg { opacity: 0.3; }
+
+    /* scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #444; }
+  </style>
+</head>
+<body>
+
+<!-- Drop overlay -->
+<div id="drop-overlay">
+  <div class="drop-box" id="drop-box">
+    <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5">
+      <ellipse cx="12" cy="5" rx="9" ry="3"/>
+      <path d="M3 5v4c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/>
+      <path d="M3 9v4c0 1.66 4.03 3 9 3s9-1.34 9-3V9"/>
+      <path d="M3 13v4c0 1.66 4.03 3 9 3s9-1.34 9-3v-4"/>
+    </svg>
+    <h2>Drop your SQLite database</h2>
+    <p>Drag & drop a <code>.db</code>, <code>.sqlite</code>, or <code>.sqlite3</code> file</p>
+    <label>
+      Browse file
+      <input type="file" id="file-input" accept=".db,.sqlite,.sqlite3,application/x-sqlite3" />
+    </label>
+  </div>
+</div>
+
+<!-- App -->
+<div id="app">
+  <header>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2">
+      <ellipse cx="12" cy="5" rx="9" ry="3"/>
+      <path d="M3 5v4c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/>
+      <path d="M3 9v4c0 1.66 4.03 3 9 3s9-1.34 9-3V9"/>
+      <path d="M3 13v4c0 1.66 4.03 3 9 3s9-1.34 9-3v-4"/>
+    </svg>
+    <h1>SQLite Browser &mdash; <span id="db-name">no file loaded</span></h1>
+    <button id="btn-change">Change file</button>
+  </header>
+
+  <div class="main">
+    <aside>
+      <div class="sidebar-header">Tables</div>
+      <ul id="table-list"></ul>
+    </aside>
+
+    <div class="content">
+      <div class="tabs">
+        <div class="tab active" data-tab="data">Data</div>
+        <div class="tab" data-tab="structure">Structure</div>
+        <div class="tab" data-tab="sql">SQL</div>
+      </div>
+
+      <!-- Data tab -->
+      <div id="data-view">
+        <div class="toolbar">
+          <input id="search-input" type="text" placeholder="Filter rows…" />
+          <button id="btn-search">Filter</button>
+          <span class="row-count" id="row-count"></span>
+        </div>
+        <div class="table-wrap" id="table-wrap">
+          <div class="empty-state">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <path d="M3 9h18M9 21V9"/>
+            </svg>
+            Select a table from the sidebar
+          </div>
+        </div>
+        <div class="pagination" id="pagination" style="display:none">
+          <button id="btn-first">«</button>
+          <button id="btn-prev">‹</button>
+          <span id="page-info"></span>
+          <div class="spacer"></div>
+          <span>Rows per page:</span>
+          <select id="page-size" style="background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:3px 6px;font-size:0.78rem;outline:none;">
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="250">250</option>
+            <option value="500">500</option>
+          </select>
+          <button id="btn-next">›</button>
+          <button id="btn-last">»</button>
+        </div>
+      </div>
+
+      <!-- Structure tab -->
+      <div id="struct-view">
+        <div class="empty-state" id="struct-empty">Select a table to view its structure</div>
+        <div id="struct-content" style="display:none">
+          <table class="col-table" id="col-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Name</th>
+                <th>Type</th>
+                <th>Nullable</th>
+                <th>Default</th>
+                <th>PK</th>
+              </tr>
+            </thead>
+            <tbody id="col-tbody"></tbody>
+          </table>
+          <div class="schema-box">
+            <div class="schema-box-header">CREATE statement</div>
+            <pre id="schema-pre"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- SQL tab -->
+      <div id="sql-view">
+        <div class="sql-editor-wrap">
+          <textarea id="sql-editor" spellcheck="false" placeholder="SELECT * FROM …"></textarea>
+          <div class="sql-actions">
+            <button id="btn-run">▶ Run</button>
+            <span class="sql-hint">Ctrl+Enter to run</span>
+          </div>
+        </div>
+        <div id="sql-error"></div>
+        <div id="sql-result">
+          <div class="empty-state" style="height:auto;padding:40px">
+            Write a SQL query above and press Run
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+<script>
+(() => {
+  // ── State ──────────────────────────────────────────────────────────────────
+  let db = null;
+  let currentTable = null;
+  let currentTab = 'data';
+  let sortCol = null, sortDir = 'asc';
+  let page = 0, pageSize = 50;
+  let filterSQL = '';
+  let totalRows = 0;
+
+  // ── Init sql.js ────────────────────────────────────────────────────────────
+  let SQL;
+  initSqlJs({ locateFile: f => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${f}` })
+    .then(s => { SQL = s; })
+    .catch(e => console.error('sql.js load failed', e));
+
+  // ── DOM refs ───────────────────────────────────────────────────────────────
+  const overlay      = document.getElementById('drop-overlay');
+  const dropBox      = document.getElementById('drop-box');
+  const fileInput    = document.getElementById('file-input');
+  const dbName       = document.getElementById('db-name');
+  const tableList    = document.getElementById('table-list');
+  const tableWrap    = document.getElementById('table-wrap');
+  const rowCount     = document.getElementById('row-count');
+  const pagination   = document.getElementById('pagination');
+  const pageInfo     = document.getElementById('page-info');
+  const searchInput  = document.getElementById('search-input');
+  const structEmpty  = document.getElementById('struct-empty');
+  const structContent= document.getElementById('struct-content');
+  const colTbody     = document.getElementById('col-tbody');
+  const schemaPre    = document.getElementById('schema-pre');
+  const sqlEditor    = document.getElementById('sql-editor');
+  const sqlError     = document.getElementById('sql-error');
+  const sqlResult    = document.getElementById('sql-result');
+  const pageSizeEl   = document.getElementById('page-size');
+
+  // ── Drag & drop ────────────────────────────────────────────────────────────
+  document.addEventListener('dragover', e => { e.preventDefault(); dropBox.classList.add('dragover'); });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) dropBox.classList.remove('dragover'); });
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    dropBox.classList.remove('dragover');
+    const file = e.dataTransfer.files[0];
+    if (file) loadFile(file);
+  });
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) loadFile(fileInput.files[0]);
+  });
+
+  document.getElementById('btn-change').addEventListener('click', () => {
+    overlay.classList.remove('hidden');
+  });
+
+  // ── Load file ──────────────────────────────────────────────────────────────
+  function loadFile(file) {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const arr = new Uint8Array(e.target.result);
+      if (db) db.close();
+      db = new SQL.Database(arr);
+      dbName.textContent = file.name;
+      overlay.classList.add('hidden');
+      currentTable = null;
+      sortCol = null; sortDir = 'asc'; page = 0; filterSQL = '';
+      searchInput.value = '';
+      populateSidebar();
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  // ── Sidebar ────────────────────────────────────────────────────────────────
+  function populateSidebar() {
+    const res = db.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");
+    tableList.innerHTML = '';
+    if (!res.length || !res[0].values.length) {
+      tableList.innerHTML = '<li style="color:var(--text-dim);font-size:0.8rem;padding:12px 14px;">No tables found</li>';
+      return;
+    }
+    res[0].values.forEach(([name]) => {
+      const li = document.createElement('li');
+      li.innerHTML = `<svg class="table-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="3" y="3" width="18" height="18" rx="1"/>
+        <path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>
+      </svg>${escHtml(name)}`;
+      li.addEventListener('click', () => selectTable(name));
+      tableList.appendChild(li);
+    });
+    // Auto-select first table
+    tableList.firstChild && tableList.firstChild.click();
+  }
+
+  function selectTable(name) {
+    currentTable = name;
+    sortCol = null; sortDir = 'asc'; page = 0; filterSQL = ''; searchInput.value = '';
+    document.querySelectorAll('#table-list li').forEach(li => {
+      li.classList.toggle('active', li.textContent.trim() === name);
+    });
+    refreshActiveTab();
+  }
+
+  // ── Tabs ───────────────────────────────────────────────────────────────────
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      currentTab = tab.dataset.tab;
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
+      document.getElementById('data-view').style.display   = currentTab === 'data'      ? 'flex' : 'none';
+      document.getElementById('struct-view').style.display = currentTab === 'structure'  ? 'block' : 'none';
+      document.getElementById('sql-view').style.display    = currentTab === 'sql'        ? 'flex' : 'none';
+      refreshActiveTab();
+    });
+  });
+  // Ensure correct initial display
+  document.getElementById('data-view').style.display   = 'flex';
+  document.getElementById('struct-view').style.display = 'none';
+  document.getElementById('sql-view').style.display    = 'none';
+
+  function refreshActiveTab() {
+    if (currentTab === 'data')      renderData();
+    else if (currentTab === 'structure') renderStructure();
+  }
+
+  // ── Data rendering ─────────────────────────────────────────────────────────
+  function renderData() {
+    if (!db || !currentTable) return;
+
+    const search = filterSQL.trim();
+    let whereClause = '';
+    if (search) {
+      // Build a WHERE that tries each column with LIKE
+      try {
+        const cols = db.exec(`PRAGMA table_info(${quoteName(currentTable)})`)[0].values.map(r => r[1]);
+        whereClause = 'WHERE ' + cols.map(c => `CAST(${quoteName(c)} AS TEXT) LIKE ?`).join(' OR ');
+      } catch(e) { whereClause = ''; }
+    }
+
+    const countSQL = `SELECT COUNT(*) FROM ${quoteName(currentTable)} ${whereClause}`;
+    const params = search ? Array(whereClause.split('?').length - 1).fill(`%${search}%`) : [];
+
+    try {
+      totalRows = db.exec(countSQL, params)[0].values[0][0];
+    } catch(e) { totalRows = 0; }
+
+    const orderClause = sortCol ? `ORDER BY ${quoteName(sortCol)} ${sortDir.toUpperCase()}` : '';
+    const dataSQL = `SELECT * FROM ${quoteName(currentTable)} ${whereClause} ${orderClause} LIMIT ? OFFSET ?`;
+    const dataParams = [...params, pageSize, page * pageSize];
+
+    let res;
+    try {
+      res = db.exec(dataSQL, dataParams);
+    } catch(e) {
+      tableWrap.innerHTML = `<div class="empty-state" style="color:var(--red)">${escHtml(e.message)}</div>`;
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+    rowCount.textContent = `${totalRows.toLocaleString()} row${totalRows !== 1 ? 's' : ''}`;
+
+    if (!res.length || !res[0].values.length) {
+      tableWrap.innerHTML = '<div class="empty-state">No rows found</div>';
+      pagination.style.display = 'none';
+      return;
+    }
+
+    const { columns, values } = res[0];
+    const tbody = values.map(row => {
+      const cells = row.map((v, i) => {
+        if (v === null) return `<td class="null-val">NULL</td>`;
+        if (v instanceof Uint8Array) return `<td class="blob-val">[BLOB ${v.length}B]</td>`;
+        if (typeof v === 'number') return `<td class="num-val">${escHtml(String(v))}</td>`;
+        return `<td title="${escHtml(String(v))}">${escHtml(String(v))}</td>`;
+      }).join('');
+      return `<tr>${cells}</tr>`;
+    }).join('');
+
+    const headers = columns.map(c => {
+      let cls = '';
+      if (c === sortCol) cls = sortDir === 'asc' ? 'sort-asc' : 'sort-desc';
+      return `<th class="${cls}" data-col="${escHtml(c)}">${escHtml(c)}</th>`;
+    }).join('');
+
+    tableWrap.innerHTML = `<table>
+      <thead><tr>${headers}</tr></thead>
+      <tbody>${tbody}</tbody>
+    </table>`;
+
+    // Sort on header click
+    tableWrap.querySelectorAll('thead th').forEach(th => {
+      th.addEventListener('click', () => {
+        const col = th.dataset.col;
+        if (sortCol === col) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+        else { sortCol = col; sortDir = 'asc'; }
+        page = 0;
+        renderData();
+      });
+    });
+
+    // Pagination
+    pagination.style.display = 'flex';
+    pageInfo.textContent = `Page ${page + 1} of ${totalPages}`;
+    document.getElementById('btn-first').disabled = page === 0;
+    document.getElementById('btn-prev').disabled  = page === 0;
+    document.getElementById('btn-next').disabled  = page >= totalPages - 1;
+    document.getElementById('btn-last').disabled  = page >= totalPages - 1;
+  }
+
+  // Pagination buttons
+  document.getElementById('btn-first').addEventListener('click', () => { page = 0; renderData(); });
+  document.getElementById('btn-prev').addEventListener('click',  () => { page--; renderData(); });
+  document.getElementById('btn-next').addEventListener('click',  () => { page++; renderData(); });
+  document.getElementById('btn-last').addEventListener('click',  () => {
+    page = Math.max(0, Math.ceil(totalRows / pageSize) - 1);
+    renderData();
+  });
+  pageSizeEl.addEventListener('change', () => { pageSize = parseInt(pageSizeEl.value); page = 0; renderData(); });
+
+  // Filter
+  document.getElementById('btn-search').addEventListener('click', () => {
+    filterSQL = searchInput.value;
+    page = 0;
+    renderData();
+  });
+  searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { filterSQL = searchInput.value; page = 0; renderData(); }
+  });
+
+  // ── Structure rendering ────────────────────────────────────────────────────
+  function renderStructure() {
+    if (!db || !currentTable) {
+      structEmpty.style.display = 'flex';
+      structContent.style.display = 'none';
+      return;
+    }
+    structEmpty.style.display = 'none';
+    structContent.style.display = 'block';
+
+    const cols = db.exec(`PRAGMA table_info(${quoteName(currentTable)})`)[0]?.values || [];
+    colTbody.innerHTML = cols.map(([cid, name, type, notnull, dflt, pk]) => `
+      <tr>
+        <td>${cid}</td>
+        <td><strong>${escHtml(name)}</strong></td>
+        <td><span class="badge badge-type">${escHtml(type || 'TEXT')}</span></td>
+        <td>${notnull ? '<span class="badge badge-nn">NOT NULL</span>' : '<span style="color:var(--text-dim)">—</span>'}</td>
+        <td style="color:var(--text-dim);font-family:monospace">${dflt !== null ? escHtml(String(dflt)) : '—'}</td>
+        <td>${pk ? '<span class="badge badge-pk">PK</span>' : ''}</td>
+      </tr>
+    `).join('');
+
+    const schema = db.exec(
+      `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`, [currentTable]
+    );
+    schemaPre.textContent = schema[0]?.values[0][0] || '';
+  }
+
+  // ── SQL Runner ─────────────────────────────────────────────────────────────
+  function runSQL() {
+    if (!db) return;
+    const q = sqlEditor.value.trim();
+    if (!q) return;
+    sqlError.style.display = 'none';
+    try {
+      const results = db.exec(q);
+      if (!results.length) {
+        sqlResult.innerHTML = '<div class="empty-state" style="height:auto;padding:40px;color:var(--green)">Query executed successfully (no rows returned)</div>';
+        return;
+      }
+      sqlResult.innerHTML = results.map(res => {
+        const headers = res.columns.map(c => `<th>${escHtml(c)}</th>`).join('');
+        const rows = res.values.map(row => {
+          const cells = row.map(v => {
+            if (v === null) return `<td class="null-val">NULL</td>`;
+            if (v instanceof Uint8Array) return `<td class="blob-val">[BLOB ${v.length}B]</td>`;
+            if (typeof v === 'number') return `<td class="num-val">${escHtml(String(v))}</td>`;
+            return `<td title="${escHtml(String(v))}">${escHtml(String(v))}</td>`;
+          }).join('');
+          return `<tr>${cells}</tr>`;
+        }).join('');
+        return `<table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table>
+          <div style="padding:6px 12px;font-size:0.75rem;color:var(--text-dim)">${res.values.length.toLocaleString()} row${res.values.length !== 1 ? 's' : ''}</div>`;
+      }).join('<hr style="border-color:var(--border);margin:0">');
+    } catch(e) {
+      sqlError.textContent = e.message;
+      sqlError.style.display = 'block';
+      sqlResult.innerHTML = '';
+    }
+  }
+
+  document.getElementById('btn-run').addEventListener('click', runSQL);
+  sqlEditor.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runSQL(); }
+  });
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+  function quoteName(n) { return `"${n.replace(/"/g,'""')}"`; }
+
+})();
+</script>
+</body>
+</html>
